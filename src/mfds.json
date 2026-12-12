@@ -1,0 +1,16 @@
+{
+  "note": "The two MFDs: USB VID:PID (to read their buttons) and the bezel position of each button (WinWing MFD1-L / MFD1-R).",
+  "devices": {
+    "mfd-l": { "usb": "4098:bee1", "title": "MFD LEFT", "file": "hauling-l" },
+    "mfd-r": { "usb": "4098:bee2", "title": "MFD RIGHT", "file": "hauling-r" }
+  },
+  "spots": {
+    "button1": "Left 1", "button3": "Left 2", "button5": "Left 3", "button7": "Left 4", "button9": "Left 5",
+    "button42": "Top 1", "button40": "Top 2", "button38": "Top 3", "button36": "Top 4", "button34": "Top 5",
+    "button31": "Right 1", "button29": "Right 2", "button27": "Right 3", "button25": "Right 4", "button23": "Right 5",
+    "button12": "Bottom 1", "button14": "Bottom 2", "button16": "Bottom 3", "button18": "Bottom 4", "button20": "Bottom 5",
+    "button10": "Gain up", "button11": "Gain down", "button22": "Contrast up", "button21": "Contrast down",
+    "button43": "Day/night up", "button44": "Day/night down", "button33": "Symbology up", "button32": "Symbology down"
+  },
+  "defaultButtons": { "toggle": "button1", "prev": "button12", "next": "button14", "page": "button16", "done": "button18", "scan": "button20", "layerUp": "button10", "layerDown": "button11" }
+}

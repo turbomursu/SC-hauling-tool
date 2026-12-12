@@ -1,0 +1,34 @@
+{
+  // Type-checks the plain-JS modules (no build step; nothing is emitted). Run: npm run typecheck
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "noImplicitAny": false,
+    "strictNullChecks": false,
+    "target": "es2023",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "resolveJsonModule": true,
+    "types": ["node"],
+    "skipLibCheck": true
+  },
+  "files": [
+    "src/game-paths.mjs",
+    "src/bezel.mjs",
+    "src/wiki.mjs",
+    "src/missions.mjs",
+    "src/route.mjs",
+    "src/packing.mjs",
+    "src/plan.mjs",
+    "src/scan.mjs",
+    "src/page.mjs",
+    "src/buttons.mjs",
+    "src/render.mjs",
+    "src/hauling.mjs",
+    "src/fixes.mjs",
+    "src/app.mjs"
+  ]
+}

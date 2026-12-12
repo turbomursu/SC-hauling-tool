@@ -1,0 +1,157 @@
+// Builds the hauling plan: active Game.log contracts + mobiGlas scans + manual fixes from the planner window
+// -> jobs -> ordered stops (route.mjs) -> loading suggestion (packing.mjs).
+import { activeHauls } from './missions.mjs';
+import { matchName, norm } from './wiki.mjs';
+import { planRoute } from './route.mjs';
+import { planLoading, offGridSpots } from './packing.mjs';
+
+// overrides (data/hauling/overrides.json, written by the window):
+//   { ship: slug, capacity: number, access: { [shipSlug]: ['rear', 'front,rear', ...] } (open faces per grid),
+//     offGrid: { [shipSlug]: { "32": 2, "4": 3 } } (overloading: box spots per size outside the grids),
+//     (access and offGrid come from data/hauling/ship-settings.json, merged in by hauling.mjs)
+//     hidden: [missionId], done: [objectiveId],
+//     places: { objectiveId: placeName }, amounts: { objectiveId: { scu, cargo } },
+//     manual: [{ id, title, cargo, scu, from, to }] }
+// scans (data/hauling/scans.json, from the mobiGlas scan): { missionId: { title, objectives: [{ cargo, scu, from, to }] } }
+export const EMPTY_OVERRIDES = { ship: null, capacity: null, access: {}, offGrid: {}, hidden: [], done: [], places: {}, amounts: {}, manual: [] };
+const FACE_NAMES = ['front', 'rear', 'left', 'right', 'top'];
+// Open faces of a grid: the user's choice, else every face for an external grid and the rear for an enclosed one.
+export const isExternalGrid = g => FACE_NAMES.every(f => g.access?.includes(f));
+export function gridAccess(grid, chosen) {
+  const list = String(chosen || '').split(',').map(f => f.trim()).filter(f => FACE_NAMES.includes(f));
+  return list.length ? list : grid.external ? [...FACE_NAMES] : ['rear'];
+}
+
+const isSystemName = s => /^\s*\w+ System\s*$/i.test(s || '');
+
+export function buildHaulPlan({ missions, wiki, resolveAll, overrides = {}, scans = {} }) {
+  const o = { ...EMPTY_OVERRIDES, ...overrides };
+  const found = o.ship ? wiki.ships.find(s => s.slug === o.ship) || null : null;
+  const grids = found ? found.grids.map((g, i) => ({ ...g, access: gridAccess(g, o.access?.[found.slug]?.[i]) })) : [];
+  // A ship with an external grid (open on every side) cannot be overloaded.
+  const overloadable = !grids.some(isExternalGrid);
+  const extra = found && overloadable ? o.offGrid?.[found.slug] : null;
+  const spots = offGridSpots(extra);
+  const offGrid = spots.length ? { spots, scu: spots.reduce((t, s) => t + s, 0) } : null;
+  const ship = found && { ...found, offGrid, overloadable, grids };
+  const capacity = ship ? ship.capacity + (offGrid?.scu || 0) : o.capacity > 0 ? +o.capacity : null;
+  const hidden = new Set(o.hidden), done = new Set(o.done);
+  const contracts = activeHauls(missions).filter(m => !hidden.has(m.id));
+
+  // Objective ids repeat across contracts made from the same template, so jobs and fixes use "<missionId>/<objectiveId>".
+  const key = (m, x) => `${m.id}/${x.id}`;
+  // Resolve all marker positions in one go (the resolver learns each zone's rotation from the clear ones).
+  const objs = contracts.flatMap(m => Object.values(m.objectives).map(x => ({ m, x })));
+  const resolved = new Map();
+  if (resolveAll) resolveAll(objs.map(({ x }) => x.pos)).forEach((r, i) => resolved.set(key(objs[i].m, objs[i].x), r));
+  const byName = name => {
+    if (!name || isSystemName(name)) return null;
+    const hit = matchName(name, wiki.places.filter(p => p.type !== 'Star'), { min: 0.8 });
+    return hit ? hit.item : null;
+  };
+  const makePlace = (name, wikiPlace, unknownKey = null) => {
+    const p = wikiPlace;
+    const label = name && !isSystemName(name) ? name : p?.name || name || (unknownKey ? 'Unknown place' : '?');
+    const placeKey = p ? p.id : name && !isSystemName(name) ? 'name:' + norm(label) : 'unknown:' + unknownKey;
+    return { key: placeKey, name: label, system: p?.system || null, body: p?.frame || null, pos: p ? { x: p.x, y: p.y, z: p.z } : null, known: !!p };
+  };
+  // Pickups of one contract phase share a place; only one of them may carry a marker.
+  const markedPickup = (m, objective) => !objective.pos && objective.kind === 'pickup'
+    ? Object.values(m.objectives).find(x => x.kind === 'pickup' && x.phase === objective.phase && x.pos) || objective : objective;
+  // own = the pickup has several siblings at other places (multi-pickup contract): never borrow another pickup's marker.
+  const placeFor = (m, objective, text, { fixKey = null, own = false } = {}) => {
+    const k = key(m, objective), forced = (fixKey && o.places[fixKey]) || o.places[k];
+    if (forced) return makePlace(forced, byName(forced));
+    const r = resolved.get(key(m, own ? objective : markedPickup(m, objective)));
+    if (r) return makePlace(text && !isSystemName(text) ? text : r.name, r);
+    return makePlace(text, byName(text), k);
+  };
+
+  const jobs = [], info = {};
+  // Contract letters (A, B, …) tie the lots of one contract together on the MFD.
+  let tags = 0;
+  const nextTag = () => { const n = tags++; return n < 26 ? String.fromCharCode(65 + n) : String.fromCharCode(65 + Math.floor(n / 26) - 1) + String.fromCharCode(65 + n % 26); };
+  const contractTags = {};
+  for (const m of contracts) {
+    const tag = contractTags[m.id] = nextTag();
+    const scan = scans[m.id];
+    const all = Object.values(m.objectives);
+    const pickups = all.filter(x => x.kind === 'pickup').sort((a, b) => a.id.localeCompare(b.id));
+    const drops = all.filter(x => x.kind === 'dropoff').sort((a, b) => a.id.localeCompare(b.id));
+    // Scanned deliveries are matched to drop-offs by place name (then in order); each is used once.
+    const pool = [...(scan?.deliveries || [])];
+    const takeScan = d => {
+      if (!pool.length) return null;
+      const name = d.place && !isSystemName(d.place) ? d.place : resolved.get(key(m, d))?.name;
+      let at = -1;
+      if (name) {
+        const hit = matchName(name, pool.map((x, i) => ({ name: x.to || '', i })), { min: 0.75 });
+        if (hit) at = hit.item.i;
+      }
+      if (at < 0) at = 0;
+      return pool.splice(at, 1)[0];
+    };
+    // Scanned "Collect … from <place>" lines name the pickups of a multi-pickup contract: by marker name, then in order.
+    const collects = [...(scan?.collects || [])];
+    const takeCollect = p => {
+      if (!collects.length) return null;
+      const name = resolved.get(key(m, p))?.name;
+      const hit = name ? matchName(name, collects.map((x, i) => ({ name: x.from || '', i })), { min: 0.75 }) : null;
+      return collects.splice(hit ? hit.item.i : 0, 1)[0];
+    };
+    drops.forEach(d => {
+      if (d.state === 'complete') return;
+      // Pickups feeding this drop-off: every pickup of the phase when the phase has one drop-off (several pickups → one
+      // drop-off); otherwise the pickup of the same group, or the phase's marked pickup that groups without their own share.
+      const phasePickups = pickups.filter(x => x.phase === d.phase);
+      const multi = phasePickups.length > 1 && drops.filter(x => x.phase === d.phase).length === 1;
+      const feeders = multi ? phasePickups
+        : [pickups.find(x => x.group === d.group) || pickups.find(x => x.phase === d.phase && x.pos) || null];
+      const s = takeScan(d);
+      const dropKey = key(m, d);
+      const total = d.total ?? s?.total ?? null, delivered = d.total != null ? d.done || 0 : s?.done || 0;
+      const cargo0 = d.cargo || s?.cargo || null;
+      // The game does not say how much each pickup hands out: share the total evenly (fixable per lot in the window),
+      // and count what was already delivered against pickups that are done.
+      const n = feeders.length;
+      const shares = feeders.map((_, i) => total == null ? null : Math.floor(total / n) + (i < total % n ? 1 : 0));
+      let credit = delivered;
+      feeders.forEach((p, i) => {
+        const id = multi ? `${dropKey}@${p.id}` : dropKey, pickupId = p ? key(m, p) : null;
+        const amount = o.amounts[id] || {};
+        const c = multi ? takeCollect(p) : null; // before any skip, so each pickup keeps its own scanned name
+        const pickedUp = !p || p.state === 'complete' || done.has(pickupId) || (!multi && delivered > 0);
+        let scu = amount.scu ?? shares[i];
+        if (!multi && amount.scu == null && total != null) scu = total - delivered;
+        else if (multi && pickedUp && scu != null && credit > 0) { const c = Math.min(credit, scu); credit -= c; scu -= c; if (!scu && amount.scu == null) return; }
+        const cargo = amount.cargo || cargo0;
+        const to = placeFor(m, d, d.place || s?.to, { fixKey: id });
+        const from = pickedUp ? null : placeFor(m, p, c?.from || s?.from, { own: multi });
+        if (!done.has(id)) jobs.push({ id, scu, from, to });
+        info[id] = { mission: m.id, tag, title: m.title || scan?.title || m.contract, cargo, scu, unit: d.unit || s?.unit || 'SCU', pickup: pickupId, from: from?.name || (multi ? c?.from || null : null), to: to.name, maxBox: scan?.maxBox || null, scanned: !!s, estimated: multi && amount.scu == null && scu != null, pickups: n, done: done.has(id), pickedUp };
+      });
+    });
+  }
+  const manualTags = {};
+  for (const x of o.manual || []) {
+    const id = 'manual_' + x.id;
+    const tag = (manualTags[x.title || x.id] ||= nextTag());
+    if (done.has(id)) { info[id] = { mission: null, manual: x.id, tag, title: x.title || 'Manual', cargo: x.cargo || null, scu: x.scu ?? null, unit: 'SCU', pickup: null, from: x.from || null, to: x.to, maxBox: x.maxBox || null, done: true }; continue; }
+    jobs.push({ id, scu: x.scu ?? null, from: x.from ? makePlace(x.from, byName(x.from), id + '_from') : null, to: makePlace(x.to, byName(x.to), id + '_to') });
+    info[id] = { mission: null, manual: x.id, tag, title: x.title || 'Manual', cargo: x.cargo || null, scu: x.scu ?? null, unit: 'SCU', pickup: null, from: x.from || null, to: x.to, maxBox: x.maxBox || null, done: false, pickedUp: !x.from };
+  }
+
+  const route = planRoute(jobs, { capacity });
+  const loading = ship ? planLoading(route, info, ship, { boxes: wiki.boxes }) : null;
+  return {
+    updated: new Date().toISOString(),
+    ship: ship ? { name: ship.name, slug: ship.slug, capacity: ship.capacity, grids: ship.grids, offGrid: ship.offGrid, overloadable: ship.overloadable } : null,
+    capacity,
+    contracts: contracts.map(m => ({ id: m.id, tag: contractTags[m.id], title: m.title || scans[m.id]?.title || m.contract, contract: m.contract, accepted: m.acceptedAt })),
+    jobs: info,
+    stops: route.stops.map(s => ({ ...s, place: { name: s.place.name, key: s.place.key, known: s.place.known } })),
+    totalKm: route.totalKm, exact: route.exact,
+    flags: route.flags.concat(jobs.filter(j => j.from && !j.from.known || !j.to.known).map(j => ({ job: j.id, kind: 'unknown-place' }))),
+    loading,
+  };
+}
