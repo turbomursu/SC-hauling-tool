@@ -154,6 +154,10 @@ test('desktop planner: the game folder is found in the usual place and can be ch
 test('MFD mode: both MFD pages drawn, buttons assigned by pressing, screens and bezel spacing chosen in the window', async ({ request, page }) => {
   const data = path.resolve('test-results', 'hauling-mfd'), out = path.join(data, 'mfd');
   seed(data);
+  // Settings from 1.0.0 (no "offered"): the contracts button is added where Left 2 (button3) is free.
+  fs.mkdirSync(out, { recursive: true });
+  const old = { toggle: 'button1', prev: 'button12', next: 'button14', page: 'button16', done: 'button18', scan: 'button20', layerUp: 'button10', layerDown: 'button11' };
+  fs.writeFileSync(path.join(out, 'settings.json'), JSON.stringify({ haulingButtons: { 'mfd-l': { ...old, scan: 'button3' }, 'mfd-r': old }, osbSpacing: 0.15, screens: { L: 'auto', R: 'auto' } }));
   const p = spawn(process.execPath, ['src/app.mjs', '--mode', 'mfd', '--no-window', '--no-screens', '--data', data, '--game-log', 'tests/fixtures/game-log-hauling.log'], { stdio: 'pipe' });
   try {
     const lock = path.join(data, 'desktop', 'app.json');
@@ -170,7 +174,9 @@ test('MFD mode: both MFD pages drawn, buttons assigned by pressing, screens and 
     expect(fs.readFileSync(path.join(out, 'hauling-r.html'), 'utf8')).toMatch(/class="gr"/); // CARGO on the right
     let s = await (await request.get(base + '/api/state', { headers })).json();
     expect(s.mode).toBe('mfd');
-    expect(s.mfd.buttons['mfd-r']).toMatchObject({ next: 'button14', prev: 'button12', scan: 'button20' }); // first-start defaults
+    expect(s.mfd.buttons['mfd-r']).toMatchObject({ next: 'button14', prev: 'button12', scan: 'button20', contracts: 'button3' });
+    expect(s.mfd.buttons['mfd-l'].contracts).toBeUndefined(); // Left 2 was taken
+    expect(JSON.parse(fs.readFileSync(path.join(out, 'settings.json'), 'utf8')).offered).toContain('contracts');
     expect(s.mfd.choice).toEqual({ L: 'auto', R: 'auto' });
 
     // Assign: the window asks, the next press of that MFD is taken (the press is what hauling.mjs writes).
@@ -200,4 +206,37 @@ test('MFD mode: both MFD pages drawn, buttons assigned by pressing, screens and 
     expect(await page.locator('#mfdCols img').first().evaluate(img => /** @type {HTMLImageElement} */ (img).naturalWidth)).toBe(768);
     await expect(page.locator('#mfdCols select[data-role="L"]')).toHaveValue('0,1080,768,1024');
   } finally { p.kill(); }
+});
+
+test('MFD contracts page: its button opens it, Prev / Next scroll the contracts, the button again goes back', async () => {
+  const { createHauling } = await import('../src/hauling.mjs');
+  const data = path.resolve('test-results', 'hauling-contracts'), out = path.join(data, 'mfd');
+  seed(data);
+  const o = JSON.parse(fs.readFileSync(path.join(data, 'overrides.json'), 'utf8'));
+  o.manual.push({ id: 'k2', title: 'Second', cargo: 'Scrap', scu: 8, from: 'Port Tressler', to: 'Everus Harbor' });
+  fs.writeFileSync(path.join(data, 'overrides.json'), JSON.stringify(o));
+  fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(path.join(out, 'settings.json'), JSON.stringify({ haulingButtons: { 'mfd-l': { contracts: 'button3', next: 'button14', prev: 'button12', page: 'button16', done: 'button18' } } }));
+  const pages = {};
+  const h = createHauling({ data, out, buttons: false, render: async (html, png) => { pages[path.basename(png)] = html; } });
+  const { MARKERS } = await import('../src/hauling.mjs');
+  await h.update({ gameLog: 'tests/fixtures/game-log-hauling.log', logText: fs.readFileSync('tests/fixtures/game-log-hauling.log', 'utf8'), markers: { 'mfd-l': MARKERS, 'mfd-r': MARKERS }, spacing: 0.15, size: 768 }, true);
+  const settle = () => new Promise(r => setTimeout(r, 50));
+  expect(h.views['mfd-l'].page).toBe('stops');
+  h.press('mfd-l', 'button3'); await settle();
+  expect(h.views['mfd-l']).toMatchObject({ page: 'contracts', back: 'stops', row: 0 });
+  let html = pages['hauling-l.png'];
+  expect(html).toContain('SCU left');
+  expect(html).toMatch(/>Mine<\/span>/);
+  expect(html).toContain('4 SCU Stims · Everus Harbor (');
+  expect(html).toMatch(/>ROUTE</); // the contracts button now goes back
+  expect(html).not.toMatch(/>DONE</); // stop actions are off on this page
+  h.press('mfd-l', 'button14'); await settle(); // Next scrolls
+  expect(h.views['mfd-l'].row).toBe(1);
+  h.press('mfd-l', 'button18'); await settle(); // Done does nothing here
+  expect(JSON.parse(fs.readFileSync(path.join(data, 'overrides.json'), 'utf8')).done).toBeUndefined();
+  h.press('mfd-l', 'button3'); await settle();
+  expect(h.views['mfd-l'].page).toBe('stops');
+  expect(pages['hauling-l.png']).toMatch(/>CONTRACTS</);
+  h.stop();
 });

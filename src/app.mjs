@@ -100,7 +100,21 @@ const mfdSettings = () => {
 if (MFD) {
   fs.mkdirSync(MFD_OUT, { recursive: true });
   for (const f of [M.open, M.exit, M.assign]) fs.rmSync(f, { force: true });
-  if (!fs.existsSync(M.settings)) writeJson(M.settings, { haulingButtons: Object.fromEntries(Object.keys(DEVS).map(d => [d, { ...MFDS.defaultButtons }])), osbSpacing: DEFAULT_SPACING, screens: { L: 'auto', R: 'auto' } });
+  const offered = Object.keys(MFDS.defaultButtons), s = readJson(M.settings, null);
+  if (!s) writeJson(M.settings, { haulingButtons: Object.fromEntries(Object.keys(DEVS).map(d => [d, { ...MFDS.defaultButtons }])), osbSpacing: DEFAULT_SPACING, screens: { L: 'auto', R: 'auto' }, offered });
+  else {
+    // Actions added in a later version get their default button once, if that button is free (1.0.0 offered the first eight).
+    const before = s.offered || ['toggle', 'prev', 'next', 'page', 'done', 'scan', 'layerUp', 'layerDown'], fresh = offered.filter(a => !before.includes(a));
+    if (fresh.length) {
+      const all = { ...(s.haulingButtons || {}) };
+      for (const d of Object.keys(DEVS)) {
+        const mine = { ...(all[d] || {}) };
+        for (const a of fresh) if (!(a in mine) && !Object.values(mine).includes(MFDS.defaultButtons[a])) mine[a] = MFDS.defaultButtons[a];
+        all[d] = mine;
+      }
+      writeJson(M.settings, { ...s, haulingButtons: all, offered: [...new Set([...before, ...offered])] });
+    }
+  }
 }
 const hauling = createHauling({ data: DATA, out: MFD ? MFD_OUT : OUT, render: MFD ? renderPng : async () => {}, buttons: MFD && !NO_SCREENS, devs: MFD ? DEVS : {}, log });
 const ctx = () => ({ gameLog: gameLog(), markers: Object.fromEntries(Object.keys(DEVS).map(d => [d, MARKERS])), spacing: MFD ? mfdSettings().osbSpacing : 0, size: 768 });

@@ -38,7 +38,8 @@ the countdown ends. Fix anything else on the **Contracts** tab.
 ## MFD screens
 
 The MFDs' screens must be connected as Windows displays. The left MFD shows the stops and the right one the cargo
-plan. Click **MFDs…** in the window to:
+plan. The contracts page lists every contract with its lots, their stops and whether each is to pick up, on board or
+done; Prev / Next scroll it. Click **MFDs…** in the window to:
 
 - **Choose the screens.** *Auto* uses the portrait screens, left to right.
 - **Assign buttons.** Click an action, then press the MFD button you want for it. Each MFD starts with:
@@ -51,6 +52,7 @@ plan. Click **MFDs…** in the window to:
   | Bottom 5 | scan the mobiGlas |
   | Gain rocker | cargo layer up / down |
   | Left 1 | hide / show the planner |
+  | Left 2 | contracts page (again: back) |
 
   A button that is also bound in the game acts in the game too, so pick ones you have not bound.
 - **Line up the labels.** Use **Closer** / **Wider** until the labels sit next to the buttons.

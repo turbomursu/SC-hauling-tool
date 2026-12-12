@@ -39,8 +39,8 @@ Windows 10 or 11 with Microsoft Edge. The installer brings its own Node.js; no a
   straight lines between places; a jump between systems counts as one leg.
 - **Cargo:** your ship's grids from the wiki, the open sides of each grid (you set these), and space outside the grids
   for overloading.
-- **MFD mode:** the left MFD shows the stops and the right one the cargo plan. The MFD buttons move between stops and
-  layers, switch pages, mark a stop done or start a scan. The program stays in the tray.
+- **MFD mode:** the left MFD shows the stops and the right one the cargo plan; a contracts page lists every contract
+  and its lots. The MFD buttons move between stops and layers, switch pages, mark a stop done or start a scan. The program stays in the tray.
 
 ## Run from source
 

@@ -12,5 +12,5 @@
     "button10": "Gain up", "button11": "Gain down", "button22": "Contrast up", "button21": "Contrast down",
     "button43": "Day/night up", "button44": "Day/night down", "button33": "Symbology up", "button32": "Symbology down"
   },
-  "defaultButtons": { "toggle": "button1", "prev": "button12", "next": "button14", "page": "button16", "done": "button18", "scan": "button20", "layerUp": "button10", "layerDown": "button11" }
+  "defaultButtons": { "toggle": "button1", "prev": "button12", "next": "button14", "page": "button16", "done": "button18", "scan": "button20", "layerUp": "button10", "layerDown": "button11", "contracts": "button3" }
 }

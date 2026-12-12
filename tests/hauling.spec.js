@@ -250,6 +250,15 @@ test('MFD pages: stops with bezel labels, the cargo hold, and an empty state', (
   const cargo = buildHaulingPage({ plan, view: { page: 'cargo', stop: 0, layer: 0 }, markers: [] });
   expect(cargo).toContain('Load at Everus Harbor');
   expect(cargo).toContain('Scrap → stop 2: 2×16, 1×8');
+  expect(cargo).not.toContain('Unload first'); // nothing comes off at the first stop
+  // Stop 2 unloads the Scrap: listed first with its boxes, and drawn dashed where it was.
+  const drop = buildHaulingPage({ plan, view: { page: 'cargo', stop: 1, layer: 0 }, markers: [] });
+  expect(drop).toMatch(/(Unload at|Unload, then load at) Port Tressler/);
+  expect(drop).toContain('Unload first');
+  expect(drop).toMatch(/<span class="dn">▼ 40 SCU<\/span> Scrap: 2×16, 1×8</); // boxes from stop 1
+  expect(drop).toMatch(/<span class="dn">▼ 49 SCU<\/span> Scrap</); // on board before the route: no boxes known
+  expect(drop.match(/class="bx out"/g)?.length).toBeGreaterThan(0);
+  expect(drop).toContain('dashed = unload');
   // A box the elevator hands out but no grid takes is listed in red.
   const capped = buildHaulPlan({ missions: ms, wiki, resolveAll: null, overrides: { ship: 'argo-raft', hidden: [B],
     manual: [{ id: 'm1', title: 'Mine', cargo: 'Scrap', scu: 40, from: 'Everus Harbor', to: 'Port Tressler', maxBox: 32 }] } });
@@ -283,6 +292,16 @@ test('hidden planner: a blank MFD with only the buttons that show it again', asy
   expect(html).toMatch(/class="bz bot" style="left:80\.00%">SCAN/); // Bottom 5
   expect(html).not.toContain('No active hauling');
   expect(Object.keys(DEVS)).toEqual(['mfd-l', 'mfd-r']);
+});
+
+test('rocker labels: the up end is the upper label in every corner', async () => {
+  const { buildBlankPage } = await import('../src/page.mjs');
+  const { MARKERS } = await import('../src/hauling.mjs');
+  // Gain (bottom left): button10 up, button11 down. Day/night (top left): button43 up, button44 down.
+  const html = buildBlankPage({ labels: { button10: 'LAYER ▲', button11: 'LAYER ▼', button43: 'UP', button44: 'DOWN' }, markers: MARKERS });
+  const at = text => +new RegExp(`(top|bottom):(\\d+)px;[^>]*>[^<]*${text}<`).exec(html)[2];
+  expect(at('LAYER ▲')).toBeGreaterThan(at('LAYER ▼')); // bottom corner: further from the bottom = higher
+  expect(at('UP')).toBeLessThan(at('DOWN')); // top corner: nearer the top = higher
 });
 
 test('Show / hide hauling switches both MFDs, following the one pressed (chart = hidden)', () => {
