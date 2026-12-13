@@ -217,6 +217,51 @@ const OCR = [
   { text: 'Red Wind Linehaul', x: 1608, y: 240, w: 137, h: 14 },
 ];
 
+test('loading: cargo already on board takes its room from the start, where the previous plan put it', () => {
+  const raft = { name: 'Raft', capacity: 192, grids: [{ w: 8, h: 2, l: 12, scu: 192, maxBox: 16, access: ['rear'] }] };
+  const P = place('P', 0), D1 = place('D1', 10 * km), D2 = place('D2', 20 * km);
+  // 'held' was picked up before the route (no pickup): 96 SCU for the far stop, already in the hold.
+  const jobs = [{ id: 'held', scu: 96, from: null, to: D2 }, { id: 'new', scu: 96, from: P, to: D1 }];
+  const route = planRoute(jobs, { capacity: 192 });
+  const info = { held: { scu: 96, maxBox: 16 }, new: { scu: 96, maxBox: 16 } };
+  const loading = planLoading(route, info, raft, { boxes: BOX_FALLBACK });
+  const at = route.stops.findIndex(s => s.load.includes('new'));
+  expect(loading[at]).toMatchObject({ fits: true, missingScu: 0 });
+  const held = loading[at].boxes.filter(b => b.job === 'held'), fresh = loading[at].boxes.filter(b => b.job === 'new');
+  expect(held.map(b => b.scu)).toEqual([16, 16, 16, 16, 16, 16]);
+  expect(loading[at].loaded.length).toBe(fresh.length); // only the new boxes are loaded here
+  // The held cargo goes to the later stop, so it is deepest; the new boxes are not placed on top of it.
+  expect(Math.max(...held.map(b => b.z + b.l))).toBeLessThanOrEqual(Math.min(...fresh.map(b => b.z)));
+  // Unloading lists the boxes that come off.
+  const drop = route.stops.findIndex(s => s.unload.includes('held'));
+  expect(loading[drop].unloaded.map(b => b.job)).toEqual(['held', 'held', 'held', 'held', 'held', 'held']);
+  // Where the previous plan put the cargo is kept (here: against the door instead).
+  const aboard = { held: [0, 2, 4, 6].flatMap(x => [{ job: 'held', scu: 16, grid: 0, x, y: 0, z: 8, w: 2, h: 2, l: 4 }]).concat(
+    [0, 4].map(x => ({ job: 'held', scu: 16, grid: 0, x, y: 0, z: 4, w: 2, h: 2, l: 4 }))) };
+  const kept = planLoading(route, info, raft, { boxes: BOX_FALLBACK, aboard })[at];
+  expect(kept.boxes.filter(b => b.job === 'held').map(b => `${b.x},${b.z}`).sort()).toEqual(['0,4', '0,8', '2,8', '4,4', '4,8', '6,8']);
+  expect(kept.boxes.filter(b => b.job === 'new').reduce((t, b) => t + b.scu, 0)).toBe(96);
+  // A different amount than before: placed anew.
+  const moved = planLoading(route, { ...info, held: { scu: 80, maxBox: 16 } }, raft, { boxes: BOX_FALLBACK, aboard })[at];
+  expect(moved.boxes.filter(b => b.job === 'held').some(b => b.z === 8)).toBe(false);
+});
+
+test('scanned deliveries: a completed drop-off keeps its own line, so the rest go to the right places', () => {
+  const P = '2625c042-79db-4eee-b63b-8b02389fd6fb', M = '4f48d08d-9af4-4acb-9aff-798cdc9ac0f8';
+  const ob = (id, more = {}) => ({ id, ...objectiveInfo(id), pos: null, state: 'pending', done: null, total: null, cargo: null, unit: null, place: null, ...more });
+  const objectives = Object.fromEntries([
+    ob(`pickup_${P}_0`, { state: 'complete' }), ob(`pickup_${P}_1`, { state: 'complete' }), ob(`pickup_${P}_2`, { state: 'complete' }),
+    ob(`dropoff_${P}_0`, { state: 'complete' }), ob(`dropoff_${P}_1`), ob(`dropoff_${P}_2`)].map(o => [o.id, o]));
+  const missions = { [M]: { id: M, title: 'Junior Rank - Small Cargo Haul', contract: 'HaulCargo', generator: 'x', state: 'active', objectives } };
+  // The mobiGlas lists the drop-offs in objective order; the second name is misread.
+  const scans = { [M]: { deliveries: [
+    { done: 0, total: 3, unit: 'SCU', cargo: 'Stims', to: 'High Course Station' },
+    { done: 0, total: 2, unit: 'SCU', cargo: 'Stims', to: 'Fai&lful Dream Station' },
+    { done: 0, total: 4, unit: 'SCU', cargo: 'Stims', to: 'Melodic Fields Station' }] } };
+  const plan = buildHaulPlan({ missions, wiki, resolveAll: null, scans });
+  expect(Object.values(plan.jobs).map(j => [j.to, j.scu])).toEqual([['Fai&lful Dream Station', 2], ['Melodic Fields Station', 4]]);
+});
+
 test('mobiGlas scan: wrapped objectives, fuzzy names, and the contract it belongs to', () => {
   expect(objectiveTexts(OCR).map(o => o.text)).toEqual([
     'Deliver 0/21 SCU of Construction Materials to Everus Harbor above Hurston.', 'Collect Construction Materials from HOPC-Farnesway.']);
@@ -256,7 +301,7 @@ test('MFD pages: stops with bezel labels, the cargo hold, and an empty state', (
   expect(drop).toMatch(/(Unload at|Unload, then load at) Port Tressler/);
   expect(drop).toContain('Unload first');
   expect(drop).toMatch(/<span class="dn">▼ 40 SCU<\/span> Scrap: 2×16, 1×8</); // boxes from stop 1
-  expect(drop).toMatch(/<span class="dn">▼ 49 SCU<\/span> Scrap</); // on board before the route: no boxes known
+  expect(drop).toMatch(/<span class="dn">▼ 49 SCU<\/span> Scrap: 3×16, 1×1</); // on board before the route: in the hold too
   expect(drop.match(/class="bx out"/g)?.length).toBeGreaterThan(0);
   expect(drop).toContain('dashed = unload');
   // A box the elevator hands out but no grid takes is listed in red.
